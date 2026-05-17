@@ -107,4 +107,11 @@ func TestManualHealAndEvents(t *testing.T) {
 	if mRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for /metrics, got %d", mRec.Code)
 	}
+
+	uiReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	uiRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(uiRec, uiReq)
+	if uiRec.Code != http.StatusOK || !bytes.Contains(uiRec.Body.Bytes(), []byte("Kube-Pulse")) {
+		t.Fatalf("expected 200 HTML dashboard for /, got %d", uiRec.Code)
+	}
 }

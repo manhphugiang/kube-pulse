@@ -58,6 +58,7 @@ func (s *Server) registerRoutes() {
 	if s.deps.Metrics != nil {
 		s.mux.Handle("GET /metrics", s.deps.Metrics.Handler())
 	}
+	s.mux.Handle("GET /", uiHandler())
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

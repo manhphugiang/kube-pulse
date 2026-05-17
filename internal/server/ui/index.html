@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kube-Pulse — Cluster Chaos &amp; Self-Healing Bot</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #121932;
+      --border: #232d4f;
+      --text: #e6ecff;
+      --muted: #8b98c2;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 1rem 2rem;
+      border-bottom: 1px solid var(--border);
+      background: #0e152b;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.02em; }
+    header nav a {
+      color: var(--accent);
+      text-decoration: none;
+      margin-left: 1rem;
+      font-size: 0.9rem;
+    }
+    main { max-width: 1120px; margin: 1.5rem auto; padding: 0 1.5rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.25rem;
+    }
+    .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
+    .value { font-size: 1.5rem; font-weight: 700; margin-top: 0.25rem; }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .badge-ok { background: rgba(34,197,94,0.18); color: var(--ok); }
+    .badge-warn { background: rgba(245,158,11,0.18); color: var(--warn); }
+    .badge-err { background: rgba(239,68,68,0.18); color: var(--err); }
+    form.heal-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+    }
+    input, button {
+      background: #0b1020;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.5rem 0.75rem;
+      border-radius: 6px;
+      font-size: 0.9rem;
+    }
+    button {
+      background: var(--accent);
+      color: #061224;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .section-title { margin: 0 0 0.5rem; font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Kube-Pulse</h1>
+    <nav>
+      <a href="/api/v1/status" target="_blank">Status JSON</a>
+      <a href="/metrics" target="_blank">Prometheus /metrics</a>
+      <a href="/healthz" target="_blank">/healthz</a>
+    </nav>
+  </header>
+  <main>
+    <div class="grid">
+      <div class="card"><div class="label">Namespace Scope</div><div class="value" id="ns">-</div></div>
+      <div class="card"><div class="label">Mode</div><div class="value" id="mode">-</div></div>
+      <div class="card"><div class="label">Incidents Tracked</div><div class="value" id="incidents-count">0</div></div>
+      <div class="card"><div class="label">Healings Executed</div><div class="value" id="healings-count">0</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">Manual Remediation Trigger</h2>
+      <form class="heal-form" id="heal-form">
+        <input type="text" id="heal-ns" placeholder="namespace (default)" value="default" />
+        <input type="text" id="heal-pod" placeholder="pod name" required />
+        <input type="text" id="heal-reason" placeholder="reason" value="dashboard trigger" />
+        <button type="submit">Heal Pod</button>
+      </form>
+      <div id="heal-msg" style="margin-top:0.5rem;font-size:0.85rem;color:var(--muted);"></div>
+    </div>
+
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">Recent Remediations</h2>
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Pod</th><th>Signal</th><th>Action</th><th>Status</th></tr>
+        </thead>
+        <tbody id="healings-body"><tr><td colspan="5">No remediations yet.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2 class="section-title">Recent Cluster Incidents</h2>
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Pod</th><th>Signal</th><th>Reason</th><th>Restarts</th></tr>
+        </thead>
+        <tbody id="incidents-body"><tr><td colspan="5">No incidents detected.</td></tr></tbody>
+      </table>
+    </div>
+  </main>
+  <script>
+    function badge(status) {
+      if (status === 'healed') return '<span class="badge badge-ok">healed</span>';
+      if (status === 'dry-run' || status === 'skipped') return '<span class="badge badge-warn">' + status + '</span>';
+      return '<span class="badge badge-err">' + status + '</span>';
+    }
+
+    async function refresh() {
+      try {
+        const [sRes, eRes] = await Promise.all([
+          fetch('/api/v1/status'),
+          fetch('/api/v1/events?limit=20')
+        ]);
+        const status = await sRes.json();
+        const events = await eRes.json();
+
+        document.getElementById('ns').textContent = status.namespace || 'all';
+        document.getElementById('mode').textContent = status.dry_run ? 'DRY-RUN' : 'ACTIVE';
+        document.getElementById('incidents-count').textContent = status.incidents_tracked ?? 0;
+        document.getElementById('healings-count').textContent = status.healings_tracked ?? 0;
+
+        const hBody = document.getElementById('healings-body');
+        const healings = events.healings || [];
+        hBody.innerHTML = healings.length ? healings.map(h =>
+          '<tr><td>' + new Date(h.timestamp).toLocaleTimeString() + '</td><td>' +
+          h.namespace + '/' + h.pod_name + '</td><td>' + h.signal + '</td><td>' +
+          h.action + '</td><td>' + badge(h.status) + '</td></tr>'
+        ).join('') : '<tr><td colspan="5">No remediations yet.</td></tr>';
+
+        const iBody = document.getElementById('incidents-body');
+        const incidents = events.incidents || [];
+        iBody.innerHTML = incidents.length ? incidents.map(i =>
+          '<tr><td>' + new Date(i.timestamp).toLocaleTimeString() + '</td><td>' +
+          i.namespace + '/' + i.pod_name + '</td><td>' + i.signal + '</td><td>' +
+          i.reason + '</td><td>' + (i.restart_count || 0) + '</td></tr>'
+        ).join('') : '<tr><td colspan="5">No incidents detected.</td></tr>';
+      } catch (err) {
+        console.error('refresh failed', err);
+      }
+    }
+
+    document.getElementById('heal-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        namespace: document.getElementById('heal-ns').value.trim() || 'default',
+        pod_name: document.getElementById('heal-pod').value.trim(),
+        reason: document.getElementById('heal-reason').value.trim()
+      };
+      const res = await fetch('/api/v1/heal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      document.getElementById('heal-msg').textContent = res.ok
+        ? 'Triggered ' + data.action + ' -> ' + data.status
+        : 'Error: ' + (data.error || res.status);
+      refresh();
+    });
+
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>
