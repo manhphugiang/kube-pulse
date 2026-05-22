@@ -1,6 +1,6 @@
 # Binaries
 bin/
-kube-pulse
+/kube-pulse
 *.exe
 *.dll
 *.so
